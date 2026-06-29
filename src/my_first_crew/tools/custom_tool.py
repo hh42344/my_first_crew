@@ -195,6 +195,297 @@ def clean_data(file_path: str) -> str:
 
 
 
+
+
+# ============================================================
+# 3.5 新增：数据检测 + 修复 + 报告生成函数
+# ============================================================
+
+def _load_dataframe(file_path: str) -> pd.DataFrame:
+    """辅助函数：读取 CSV 返回 DataFrame"""
+    return pd.read_csv(file_path, encoding="utf-8")
+
+
+def detect_issues(file_path: str) -> str:
+    """
+    扫描 CSV 文件，检测数据质量问题，返回问题清单。
+    检测内容包括：缺失值、异常值、重复行、日期格式不规范、无效邮箱。
+    此工具只读不写，不会修改文件。
+    """
+    try:
+        df = _load_dataframe(file_path)
+        lines = []
+        lines.append(f"📊 文件：{file_path}")
+        lines.append(f"📋 总行数：{len(df)}，总列数：{len(df.columns)}")
+        lines.append(f"📋 列名：{', '.join(df.columns.tolist())}")
+        lines.append("=" * 50)
+
+        # 1. 缺失值检测
+        missing_cols = df.columns[df.isnull().any()].tolist()
+        if missing_cols:
+            lines.append("🔍 缺失值检测：")
+            for col in missing_cols:
+                count = df[col].isnull().sum()
+                lines.append(f"   - {col}：{count} 个缺失值（占比 {count/len(df)*100:.1f}%）")
+        else:
+            lines.append("✅ 缺失值：未发现")
+
+        # 2. 异常值检测
+        lines.append("🔍 异常值检测：")
+        if 'age' in df.columns:
+            age_outliers = df[(df['age'] < 16) | (df['age'] > 100)].shape[0]
+            if age_outliers:
+                lines.append(f"   - age：{age_outliers} 个值超出范围 [16, 100]")
+            else:
+                lines.append("   - age：正常")
+        if 'score' in df.columns:
+            score_outliers = df[(df['score'] < 0) | (df['score'] > 100)].shape[0]
+            if score_outliers:
+                lines.append(f"   - score：{score_outliers} 个值超出范围 [0, 100]")
+            else:
+                lines.append("   - score：正常")
+
+        # 3. 重复行检测
+        dup_count = df.duplicated().sum()
+        if dup_count:
+            lines.append(f"🔁 重复行：发现 {dup_count} 行重复")
+        else:
+            lines.append("🔁 重复行：未发现")
+
+        # 4. 日期格式检测
+        if 'register_date' in df.columns:
+            date_pattern = re.compile(r'^\d{4}[-/]\d{2}[-/]\d{2}$')
+            non_standard = df['register_date'].dropna().apply(
+                lambda x: not bool(date_pattern.match(str(x).strip()))
+            ).sum()
+            if non_standard:
+                lines.append(f"📅 日期格式不规范：{non_standard} 条")
+            else:
+                lines.append("📅 日期格式：正常")
+
+        # 5. 邮箱格式检测
+        if 'email' in df.columns:
+            email_pattern = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+            invalid_emails = df['email'].dropna().apply(
+                lambda x: not bool(email_pattern.match(str(x).strip()))
+            ).sum()
+            if invalid_emails:
+                lines.append(f"📧 无效邮箱：{invalid_emails} 条")
+            else:
+                lines.append("📧 邮箱格式：正常")
+
+        lines.append("=" * 50)
+        lines.append("💡 提示：可调用 fix_issues_tool 修复以上问题")
+        return "\n".join(lines)
+
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 检测失败：{str(e)}"
+
+
+def fix_issues(file_path: str) -> str:
+    """
+    修复 CSV 文件中的数据质量问题，保存为 _cleaned.csv。
+    自动执行：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验。
+    返回修复摘要。
+    """
+    try:
+        df = _load_dataframe(file_path)
+        original_rows = len(df)
+        report = []
+
+        report.append(f"🔧 开始修复：{file_path}")
+        report.append("=" * 50)
+
+        # 1. 缺失值填充
+        missing_before = df.isnull().sum().sum()
+        if 'age' in df.columns:
+            df['age'] = df['age'].fillna(df['age'].median())
+        if 'register_date' in df.columns:
+            df['register_date'] = df['register_date'].fillna(
+                df['register_date'].mode()[0] if not df['register_date'].mode().empty else "未知"
+            )
+        missing_after = df.isnull().sum().sum()
+        report.append(f"🧹 缺失值：{missing_before} → {missing_after}（已填充）")
+
+        # 2. 异常值修正
+        if 'age' in df.columns:
+            median_age = df['age'].median()
+            outlier_age = df[(df['age'] < 16) | (df['age'] > 100)].shape[0]
+            df.loc[(df['age'] < 16) | (df['age'] > 100), 'age'] = median_age
+            if outlier_age:
+                report.append(f"📏 age 异常值：{outlier_age} 个已修正（替换为中位数 {median_age}）")
+
+        if 'score' in df.columns:
+            median_score = df['score'].median()
+            outlier_score = df[(df['score'] < 0) | (df['score'] > 100)].shape[0]
+            df.loc[(df['score'] < 0) | (df['score'] > 100), 'score'] = median_score
+            if outlier_score:
+                report.append(f"📏 score 异常值：{outlier_score} 个已修正（替换为中位数 {median_score}）")
+
+        # 3. 重复行删除
+        dup_count = df.duplicated().sum()
+        df = df.drop_duplicates()
+        if dup_count:
+            report.append(f"🔁 重复行：{dup_count} 行已删除")
+
+        # 4. 日期格式统一
+        if 'register_date' in df.columns:
+            def clean_date(date_str):
+                if pd.isna(date_str):
+                    return date_str
+                date_str = str(date_str).strip()
+                for fmt in ["%Y/%m/%d", "%Y-%m-%d", "%Y%m%d"]:
+                    try:
+                        return datetime.strptime(date_str, fmt).strftime("%Y-%m-%d")
+                    except (ValueError, TypeError):
+                        continue
+                return date_str
+            df['register_date'] = df['register_date'].apply(clean_date)
+            report.append("📅 日期格式已统一为 YYYY-MM-DD")
+
+        # 5. 邮箱校验
+        if 'email' in df.columns:
+            def is_valid_email(email):
+                if pd.isna(email) or not isinstance(email, str):
+                    return False
+                pattern = r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$'
+                return re.match(pattern, email.strip()) is not None
+            invalid_count = df[~df['email'].apply(is_valid_email)].shape[0]
+            df.loc[~df['email'].apply(is_valid_email), 'email'] = 'invalid@example.com'
+            if invalid_count:
+                report.append(f"📧 无效邮箱：{invalid_count} 条已修正 → invalid@example.com")
+
+        # 6. 保存
+        cleaned_path = file_path.replace(".csv", "_cleaned.csv")
+        df.to_csv(cleaned_path, index=False, encoding="utf-8-sig")
+
+        report.append("=" * 50)
+        report.append(f"✅ 修复完成！")
+        report.append(f"📊 原始行数：{original_rows} → 最终行数：{len(df)}（删除 {original_rows - len(df)} 行）")
+        report.append(f"💾 保存至：{cleaned_path}")
+        report.append("💡 可调用 generate_report_tool 生成详细对比报告")
+
+        return "\n".join(report)
+
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 修复失败：{str(e)}"
+
+
+def generate_report(file_path: str) -> str:
+    """
+    对比原始 CSV 和清洗后的 _cleaned.csv，生成详细的数据质量报告。
+    报告包含：数据概览、清洗前后对比、各类问题处理详情。
+    """
+    try:
+        cleaned_path = file_path.replace(".csv", "_cleaned.csv")
+
+        # 读取原始数据
+        df_orig = _load_dataframe(file_path)
+        # 读取清洗后数据
+        try:
+            df_clean = _load_dataframe(cleaned_path)
+        except FileNotFoundError:
+            return f"❌ 未找到清洗后文件 {cleaned_path}，请先运行 fix_issues_tool。"
+
+        lines = []
+        lines.append("# 📊 数据质量报告")
+        lines.append("")
+        lines.append(f"**原始文件**：{file_path}")
+        lines.append(f"**清洗后文件**：{cleaned_path}")
+        lines.append("")
+
+        # 1. 数据概览
+        lines.append("## 一、数据概览")
+        lines.append("")
+        lines.append(f"| 指标 | 清洗前 | 清洗后 |")
+        lines.append(f"|------|--------|--------|")
+        lines.append(f"| 行数 | {len(df_orig)} | {len(df_clean)} |")
+        lines.append(f"| 列数 | {len(df_orig.columns)} | {len(df_clean.columns)} |")
+        lines.append(f"| 删除行数 | - | {len(df_orig) - len(df_clean)} |")
+        lines.append("")
+
+        # 2. 缺失值对比
+        lines.append("## 二、缺失值处理")
+        lines.append("")
+        missing_orig = df_orig.isnull().sum().sum()
+        missing_clean = df_clean.isnull().sum().sum()
+        lines.append(f"- 清洗前缺失值总数：**{missing_orig}**")
+        lines.append(f"- 清洗后缺失值总数：**{missing_clean}**")
+        lines.append(f"- 已填充：**{missing_orig - missing_clean}** 个")
+        lines.append("")
+
+        # 3. 重复行
+        lines.append("## 三、重复行处理")
+        lines.append("")
+        dup_orig = df_orig.duplicated().sum()
+        dup_clean = df_clean.duplicated().sum()
+        lines.append(f"- 清洗前重复行：**{dup_orig}**")
+        lines.append(f"- 清洗后重复行：**{dup_clean}**")
+        lines.append(f"- 已删除：**{dup_orig - dup_clean}** 行")
+        lines.append("")
+
+        # 4. 异常值
+        lines.append("## 四、异常值处理")
+        lines.append("")
+        age_out = 0
+        score_out = 0
+        if 'age' in df_orig.columns:
+            age_out = df_orig[(df_orig['age'] < 16) | (df_orig['age'] > 100)].shape[0]
+            lines.append(f"- age 列异常值（<16 或 >100）：清洗前 **{age_out}** 个，已修正")
+        if 'score' in df_orig.columns:
+            score_out = df_orig[(df_orig['score'] < 0) | (df_orig['score'] > 100)].shape[0]
+            lines.append(f"- score 列异常值（<0 或 >100）：清洗前 **{score_out}** 个，已修正")
+        lines.append("")
+
+        # 5. 日期格式
+        lines.append("## 五、日期格式处理")
+        lines.append("")
+        if 'register_date' in df_orig.columns:
+            date_pattern = re.compile(r'^\d{4}-\d{2}-\d{2}$')
+            clean_dates = df_clean['register_date'].dropna().apply(
+                lambda x: bool(date_pattern.match(str(x).strip()))
+            ).sum()
+            total_dates = df_clean['register_date'].notna().sum()
+            lines.append(f"- 清洗后日期格式统一为 YYYY-MM-DD")
+            lines.append(f"- 共 {total_dates} 条日期记录，{clean_dates} 条格式正确")
+        lines.append("")
+
+        # 6. 邮箱格式
+        lines.append("## 六、邮箱格式处理")
+        lines.append("")
+        invalid_orig = 0
+        if 'email' in df_orig.columns:
+            email_pattern = re.compile(r'^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$')
+            invalid_orig = df_orig['email'].dropna().apply(
+                lambda x: not bool(email_pattern.match(str(x).strip()))
+            ).sum()
+            invalid_clean = df_clean['email'].dropna().apply(
+                lambda x: not bool(email_pattern.match(str(x).strip()))
+            ).sum()
+            lines.append(f"- 清洗前无效邮箱：**{invalid_orig}** 个")
+            lines.append(f"- 清洗后无效邮箱：**{invalid_clean}** 个（已替换为 invalid@example.com）")
+        lines.append("")
+
+        # 7. 总结
+        lines.append("## 七、总结")
+        lines.append("")
+        total_issues = missing_orig + dup_orig + age_out + score_out + invalid_orig
+        lines.append(f"- 共发现并处理了 **{total_issues}** 个数据质量问题")
+        lines.append(f"- 数据行数从 **{len(df_orig)}** 减少到 **{len(df_clean)}**")
+        lines.append(f"- 清洗后数据已保存至：`{cleaned_path}`")
+
+        return "\n".join(lines)
+
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 生成报告失败：{str(e)}"
+
+
 # 4. CrewAI 工具包装（@tool 装饰器）
 from crewai.tools import tool
 
@@ -222,3 +513,21 @@ def get_history_tool(limit: int = 10) -> str:
 def clean_data_tool(file_path: str) -> str:
     """读取CSV文件，执行数据清洗，返回清洗报告。"""
     return clean_data(file_path)
+
+
+@tool("DetectIssues")
+def detect_issues_tool(file_path: str) -> str:
+    """扫描 CSV 文件，检测数据质量问题（缺失值、异常值、重复行、日期格式、邮箱格式），只读不写。"""
+    return detect_issues(file_path)
+
+
+@tool("FixIssues")
+def fix_issues_tool(file_path: str) -> str:
+    """修复 CSV 文件中的数据质量问题：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验，保存为 _cleaned.csv。"""
+    return fix_issues(file_path)
+
+
+@tool("GenerateReport")
+def generate_report_tool(file_path: str) -> str:
+    """对比原始 CSV 和清洗后的 _cleaned.csv，生成详细的数据质量报告。"""
+    return generate_report(file_path)
