@@ -1,0 +1,15 @@
+research_task:
+  description: >
+    使用 clean_data_tool 工具对 {file_path} 文件进行数据清洗。
+    调用工具后，返回清洗报告。
+  expected_output: >
+    一份完整的数据清洗报告，包含缺失值处理、异常值修正、重复行删除、日期格式统一、邮箱校验等详细信息。
+  agent: researcher
+
+reporting_task:
+  description: >
+    根据 research_task 的清洗报告，生成一份完整的数据质量报告。
+    总结数据中存在哪些问题、清洗前后对比、以及最终数据质量评估。
+  expected_output: >
+    一份格式规范的数据质量报告，包含清洗前后的数据对比、各类问题的处理情况。
+  agent: reporting_analyst
