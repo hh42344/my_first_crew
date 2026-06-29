@@ -1,54 +1,145 @@
-# MyFirstCrew Crew
+# MyFirstCrew — 基于 CrewAI 的智能数据清洗系统
 
-Welcome to the MyFirstCrew Crew project, powered by [crewAI](https://crewai.com). This template is designed to help you set up a multi-agent AI system with ease, leveraging the powerful and flexible framework provided by crewAI. Our goal is to enable your agents to collaborate effectively on complex tasks, maximizing their collective intelligence and capabilities.
+本项目基于 [crewAI](https://crewai.com) 框架，构建了一个多智能体协作系统，支持**实时天气查询**和**CSV 数据自动清洗**两大功能。
 
-## Installation
+---
 
-Ensure you have Python >=3.10 <3.14 installed on your system. This project uses [UV](https://docs.astral.sh/uv/) for dependency management and package handling, offering a seamless setup and execution experience.
+## ✨ 功能特性
 
-First, if you haven't already, install uv:
+### 🌤 天气查询
+- 查询任意城市的实时天气信息（温度、湿度、风速、气压等）
+- 自动记录最近查询的城市历史
+
+### 🧹 数据清洗
+- **缺失值处理**：年龄用中位数填充，日期用众数填充
+- **异常值修正**：年龄限制 16-100 岁，评分限制 0-100 分
+- **重复行删除**：自动检测并移除完全重复的行
+- **日期格式统一**：将多种日期格式转换为 `YYYY-MM-DD`
+- **邮箱格式校验**：自动识别并修正无效邮箱
+- 清洗结果保存为 `*_cleaned.csv` 文件
+
+---
+
+## 📦 安装
+
+### 环境要求
+- Python >=3.10, <3.14
+- [UV](https://docs.astral.sh/uv/) 包管理工具
+
+### 安装步骤
 
 ```bash
+# 1. 安装 uv（如果没有安装）
 pip install uv
+
+# 2. 进入项目目录
+cd my_first_crew
+
+# 3. 安装依赖
+uv sync
 ```
 
-Next, navigate to your project directory and install the dependencies:
+### 配置环境变量
 
-(Optional) Lock the dependencies and install them by using the CLI command:
+在项目根目录创建 `.env` 文件：
+
+```env
+OPENAI_API_KEY=your-api-key-here
+```
+
+如果使用本地模型（如 Ollama），可以设置：
+
+```env
+OPENAI_API_KEY=ollama
+OPENAI_BASE_URL=http://localhost:11434/v1
+OPENAI_MODEL_NAME=llama3
+```
+
+---
+
+## 🚀 快速开始
+
+### 1. 生成测试用脏数据
+
 ```bash
-crewai install
+.venv\Scripts\python tests\dirty_data.py
 ```
-### Customizing
 
-**Add your `OPENAI_API_KEY` into the `.env` file**
+这会在项目根目录生成 `dirty_data.csv`，包含 100+ 行含有缺失值、异常值、重复行等问题的数据。
 
-- Modify `src/my_first_crew/config/agents.yaml` to define your agents
-- Modify `src/my_first_crew/config/tasks.yaml` to define your tasks
-- Modify `src/my_first_crew/crew.py` to add your own logic, tools and specific args
-- Modify `src/my_first_crew/main.py` to add custom inputs for your agents and tasks
-
-## Running the Project
-
-To kickstart your crew of AI agents and begin task execution, run this from the root folder of your project:
+### 2. 运行数据清洗
 
 ```bash
-$ crewai run
+crewai run
 ```
 
-This command initializes the my_first_crew Crew, assembling the agents and assigning them tasks as defined in your configuration.
+或者：
 
-This example, unmodified, will run the create a `report.md` file with the output of a research on LLMs in the root folder.
+```bash
+.venv\Scripts\python -m my_first_crew.main
+```
 
-## Understanding Your Crew
+AI 智能体将自动完成数据清洗，并生成清洗报告（`report.md`）和清洗后的文件（`dirty_data_cleaned.csv`）。
 
-The my_first_crew Crew is composed of multiple AI agents, each with unique roles, goals, and tools. These agents collaborate on a series of tasks, defined in `config/tasks.yaml`, leveraging their collective skills to achieve complex objectives. The `config/agents.yaml` file outlines the capabilities and configurations of each agent in your crew.
+---
 
-## Support
+## 📁 项目结构
 
-For support, questions, or feedback regarding the MyFirstCrew Crew or crewAI.
-- Visit our [documentation](https://docs.crewai.com)
-- Reach out to us through our [GitHub repository](https://github.com/joaomdmoura/crewai)
-- [Join our Discord](https://discord.com/invite/X4JWnZnxPb)
-- [Chat with our docs](https://chatg.pt/DWjSBZn)
+```
+my_first_crew/
+├── src/my_first_crew/
+│   ├── config/
+│   │   ├── agents.yaml          # 智能体定义
+│   │   └── tasks.yaml           # 任务定义
+│   ├── tools/
+│   │   ├── __init__.py
+│   │   └── custom_tool.py       # 自定义工具（天气查询、数据清洗）
+│   ├── crew.py                  # 智能体编排
+│   └── main.py                  # 入口文件
+├── tests/
+│   └── dirty_data.py            # 脏数据生成脚本
+├── knowledge/                   # 知识库
+├── .env                         # 环境变量配置
+├── pyproject.toml               # 项目配置与依赖
+└── dirty_data.csv               # 生成的测试数据
+```
 
-Let's create wonders together with the power and simplicity of crewAI.
+---
+
+## ⚙️ 自定义配置
+
+### 修改智能体角色
+
+编辑 `src/my_first_crew/config/agents.yaml` 可以修改智能体的角色、目标和背景故事。
+
+### 修改清洗逻辑
+
+编辑 `src/my_first_crew/tools/custom_tool.py` 中的 `clean_data()` 函数可以自定义数据清洗规则。
+
+### 修改输入文件
+
+编辑 `src/my_first_crew/main.py` 中的 `file_path` 参数可以指定要清洗的 CSV 文件路径。
+
+---
+
+## 📊 数据清洗效果
+
+清洗前 `dirty_data.csv` 包含的典型问题：
+
+| 问题类型 | 示例 |
+|---------|------|
+| 缺失值 | 年龄为空、日期为空 |
+| 异常值 | 年龄 = -5 或 999，评分 = -10 或 200 |
+| 重复行 | 完全重复的数据行 |
+| 格式不统一 | 日期有 `2024/01/15` 和 `2024-01-15` |
+| 邮箱错误 | `invalid-email`、`missing@domain` |
+
+清洗后这些问题将被自动修复，并生成详细的清洗报告。
+
+---
+
+## 📚 学习资源
+
+- [CrewAI 官方文档](https://docs.crewai.com)
+- [CrewAI GitHub](https://github.com/joaomdmoura/crewai)
+- [CrewAI Discord](https://discord.com/invite/X4JWnZnxPb)
