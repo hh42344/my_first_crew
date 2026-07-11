@@ -9,9 +9,7 @@ import pandas as pd
 import re
 from datetime import datetime
 
-# ============================================================
 # 1. 示例工具（保留供参考）
-# ============================================================
 class MyCustomToolInput(BaseModel):
     """Input schema for MyCustomTool."""
     argument: str = Field(..., description="Description of the argument.")
@@ -27,7 +25,7 @@ class MyCustomTool(BaseTool):
         return "this is an example of a tool output, ignore it and move along."
 
 
-# 2. 天气工具（从 weather_server.py 移植）
+# 2. 天气工具
 # 存储最近查询的城市历史记录（最多保留 50 条）
 _query_history: list[str] = []
 _MAX_HISTORY = 50
@@ -196,10 +194,7 @@ def clean_data(file_path: str) -> str:
 
 
 
-
-# ============================================================
 # 3.5 新增：数据检测 + 修复 + 报告生成函数
-# ============================================================
 
 def _load_dataframe(file_path: str) -> pd.DataFrame:
     """辅助函数：读取 CSV 返回 DataFrame"""
@@ -209,7 +204,7 @@ def _load_dataframe(file_path: str) -> pd.DataFrame:
 def detect_issues(file_path: str) -> str:
     """
     扫描 CSV 文件，检测数据质量问题，返回问题清单。
-    检测内容包括：缺失值、异常值、重复行、日期格式不规范、无效邮箱。
+    检测内容包括：缺失值、异常值、重复行、日期格式不规范、无效邮箱、user_id 问题。
     此工具只读不写，不会修改文件。
     """
     try:
@@ -274,6 +269,30 @@ def detect_issues(file_path: str) -> str:
             else:
                 lines.append("📧 邮箱格式：正常")
 
+        # 6. user_id 检测
+        if 'user_id' in df.columns:
+            lines.append("🔍 user_id 检测：")
+            # 缺失值检测
+            user_id_missing = df['user_id'].isnull().sum()
+            if user_id_missing:
+                lines.append(f"   - 缺失值：{user_id_missing} 个（将用最大 ID+1 递增填充）")
+            else:
+                lines.append("   - 缺失值：未发现")
+            # 重复值检测
+            user_id_dup = df['user_id'].duplicated().sum()
+            if user_id_dup:
+                lines.append(f"   - 重复值：{user_id_dup} 个（将删除重复行）")
+            else:
+                lines.append("   - 重复值：未发现")
+            # 非数字格式检测
+            non_numeric = df['user_id'].dropna().apply(
+                lambda x: not str(x).strip().isdigit()
+            ).sum()
+            if non_numeric:
+                lines.append(f"   - 非纯数字格式：{non_numeric} 个（将清理为纯数字）")
+            else:
+                lines.append("   - 格式：纯数字，正常")
+
         lines.append("=" * 50)
         lines.append("💡 提示：可调用 fix_issues_tool 修复以上问题")
         return "\n".join(lines)
@@ -287,7 +306,7 @@ def detect_issues(file_path: str) -> str:
 def fix_issues(file_path: str) -> str:
     """
     修复 CSV 文件中的数据质量问题，保存为 _cleaned.csv。
-    自动执行：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验。
+    自动执行：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验、user_id 处理。
     返回修复摘要。
     """
     try:
@@ -357,7 +376,33 @@ def fix_issues(file_path: str) -> str:
             if invalid_count:
                 report.append(f"📧 无效邮箱：{invalid_count} 条已修正 → invalid@example.com")
 
-        # 6. 保存
+        # 6. user_id 处理
+        if 'user_id' in df.columns:
+            # 6a. 清理非纯数字格式：将 user_id 转为整数，无法转换的设为 NaN
+            df['user_id'] = pd.to_numeric(df['user_id'], errors='coerce')
+            non_numeric_count = df['user_id'].isnull().sum()
+            if non_numeric_count:
+                report.append(f"🆔 user_id 非数字格式已清理：{non_numeric_count} 条")
+
+            # 6b. 填充缺失的 user_id：用当前最大 ID+1 递增填充
+            user_id_missing = df['user_id'].isnull().sum()
+            if user_id_missing:
+                max_id = df['user_id'].max()
+                if pd.isna(max_id):
+                    max_id = 0
+                next_id = int(max_id) + 1
+                for idx in df[df['user_id'].isnull()].index:
+                    df.loc[idx, 'user_id'] = next_id
+                    next_id += 1
+                report.append(f"🆔 user_id 缺失值已填充：{user_id_missing} 条（从 {int(max_id) + 1} 开始递增）")
+
+            # 6c. 删除 user_id 重复的行（保留第一次出现的）
+            user_id_dup = df['user_id'].duplicated().sum()
+            if user_id_dup:
+                df = df.drop_duplicates(subset='user_id', keep='first')
+                report.append(f"🆔 user_id 重复行已删除：{user_id_dup} 行")
+
+        # 7. 保存
         cleaned_path = file_path.replace(".csv", "_cleaned.csv")
         df.to_csv(cleaned_path, index=False, encoding="utf-8-sig")
 
@@ -470,10 +515,38 @@ def generate_report(file_path: str) -> str:
             lines.append(f"- 清洗后无效邮箱：**{invalid_clean}** 个（已替换为 invalid@example.com）")
         lines.append("")
 
-        # 7. 总结
-        lines.append("## 七、总结")
+        # 7. user_id 处理
+        lines.append("## 七、user_id 处理")
         lines.append("")
-        total_issues = missing_orig + dup_orig + age_out + score_out + invalid_orig
+        user_id_missing = 0
+        user_id_dup = 0
+        user_id_non_numeric = 0
+        if 'user_id' in df_orig.columns:
+            # 缺失值统计
+            user_id_missing = df_orig['user_id'].isnull().sum()
+            lines.append(f"- 清洗前缺失 user_id：**{user_id_missing}** 个")
+            # 重复值统计
+            user_id_dup = df_orig['user_id'].duplicated().sum()
+            lines.append(f"- 清洗前重复 user_id：**{user_id_dup}** 个")
+            # 非数字格式统计
+            user_id_non_numeric = df_orig['user_id'].dropna().apply(
+                lambda x: not str(x).strip().isdigit()
+            ).sum()
+            if user_id_non_numeric:
+                lines.append(f"- 清洗前非纯数字格式：**{user_id_non_numeric}** 个")
+            # 清洗后检查
+            user_id_missing_clean = df_clean['user_id'].isnull().sum()
+            user_id_dup_clean = df_clean['user_id'].duplicated().sum()
+            lines.append(f"- 清洗后缺失 user_id：**{user_id_missing_clean}** 个")
+            lines.append(f"- 清洗后重复 user_id：**{user_id_dup_clean}** 个")
+        else:
+            lines.append("✅ 数据中无 user_id 列")
+        lines.append("")
+
+        # 8. 总结
+        lines.append("## 八、总结")
+        lines.append("")
+        total_issues = missing_orig + dup_orig + age_out + score_out + invalid_orig + user_id_missing + user_id_dup + user_id_non_numeric
         lines.append(f"- 共发现并处理了 **{total_issues}** 个数据质量问题")
         lines.append(f"- 数据行数从 **{len(df_orig)}** 减少到 **{len(df_clean)}**")
         lines.append(f"- 清洗后数据已保存至：`{cleaned_path}`")
@@ -517,13 +590,13 @@ def clean_data_tool(file_path: str) -> str:
 
 @tool("DetectIssues")
 def detect_issues_tool(file_path: str) -> str:
-    """扫描 CSV 文件，检测数据质量问题（缺失值、异常值、重复行、日期格式、邮箱格式），只读不写。"""
+    """扫描 CSV 文件，检测数据质量问题（缺失值、异常值、重复行、日期格式、邮箱格式、user_id），只读不写。"""
     return detect_issues(file_path)
 
 
 @tool("FixIssues")
 def fix_issues_tool(file_path: str) -> str:
-    """修复 CSV 文件中的数据质量问题：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验，保存为 _cleaned.csv。"""
+    """修复 CSV 文件中的数据质量问题：缺失值填充、异常值修正、重复行删除、日期格式统一、邮箱校验、user_id 处理，保存为 _cleaned.csv。"""
     return fix_issues(file_path)
 
 

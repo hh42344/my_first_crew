@@ -16,6 +16,8 @@
 - **重复行删除**：自动检测并移除完全重复的行
 - **日期格式统一**：将多种日期格式转换为 `YYYY-MM-DD`
 - **邮箱格式校验**：自动识别并修正无效邮箱
+- **user_id 处理**：非数字格式清理、缺失值递增填充、重复值去重
+- 提供三阶段工作流：`detect_issues`（检测）→ `fix_issues`（修复）→ `generate_report`（报告）
 - 清洗结果保存为 `*_cleaned.csv` 文件
 
 ---
@@ -114,7 +116,14 @@ my_first_crew/
 
 ### 修改清洗逻辑
 
-编辑 `src/my_first_crew/tools/custom_tool.py` 中的 `clean_data()` 函数可以自定义数据清洗规则。
+编辑 `src/my_first_crew/tools/custom_tool.py` 中的以下函数可以自定义数据清洗规则：
+
+| 函数 | 功能 | 说明 |
+|------|------|------|
+| `detect_issues()` | 检测数据问题 | 只读扫描，不修改文件 |
+| `fix_issues()` | 修复数据问题 | 执行修复并保存为 `_cleaned.csv` |
+| `generate_report()` | 生成对比报告 | 对比原始文件和清洗后文件 |
+| `clean_data()` | 一键清洗（旧版） | 合并检测+修复的简化版 |
 
 ### 修改输入文件
 
