@@ -20,6 +20,10 @@
 - 提供三阶段工作流：`detect_issues`（检测）→ `fix_issues`（修复）→ `generate_report`（报告）
 - 清洗结果保存为 `*_cleaned.csv` 文件
 
+### ⚡ 性能测试
+- 使用 `benchmark_performance()` 函数测试数据清洗各阶段的执行时间
+- 输出 `detect_issues`、`fix_issues`、`generate_report` 的耗时统计
+
 ---
 
 ## 📦 安装

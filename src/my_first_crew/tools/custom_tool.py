@@ -604,3 +604,43 @@ def fix_issues_tool(file_path: str) -> str:
 def generate_report_tool(file_path: str) -> str:
     """对比原始 CSV 和清洗后的 _cleaned.csv，生成详细的数据质量报告。"""
     return generate_report(file_path)
+
+
+def benchmark_performance(file_path: str = "dirty_data.csv") -> str:
+    """性能测试：测试数据清洗各阶段的执行时间"""
+    import time
+
+    report = []
+    report.append("=== 性能测试报告 ===")
+    report.append(f"数据文件：{file_path}")
+    report.append("")
+
+    # 测试 detect_issues
+    start = time.perf_counter()
+    detect_issues(file_path)
+    detect_time = time.perf_counter() - start
+
+    # 测试 fix_issues
+    start = time.perf_counter()
+    fix_issues(file_path)
+    fix_time = time.perf_counter() - start
+
+    # 测试 generate_report
+    start = time.perf_counter()
+    generate_report(file_path)
+    report_time = time.perf_counter() - start
+
+    total_time = detect_time + fix_time + report_time
+
+    report.append(f"detect_issues:   {detect_time:.3f}s")
+    report.append(f"fix_issues:      {fix_time:.3f}s")
+    report.append(f"generate_report: {report_time:.3f}s")
+    report.append(f"总计:            {total_time:.3f}s")
+
+    return "\n".join(report)
+
+
+@tool("BenchmarkPerformance")
+def benchmark_performance_tool(file_path: str = "dirty_data.csv") -> str:
+    """性能测试工具：测试数据清洗各阶段的执行时间（detect/fix/report）。"""
+    return benchmark_performance(file_path)
