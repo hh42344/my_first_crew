@@ -2,7 +2,7 @@ from crewai import Agent, Crew, Process, Task
 from crewai.project import CrewBase, agent, crew, task
 from crewai.agents.agent_builder.base_agent import BaseAgent
 
-from .tools.custom_tool import get_weather_tool, get_history_tool, clean_data_tool, detect_issues_tool, fix_issues_tool, generate_report_tool
+from .tools.custom_tool import get_weather_tool, get_history_tool, clean_data_tool, detect_issues_tool, fix_issues_tool, generate_report_tool, analyze_data_type_tool, smart_impute_tool, generate_smart_report_tool, detect_outliers_tool, handle_outliers_tool, generate_outlier_report_tool
 
 
 @CrewBase
@@ -16,7 +16,20 @@ class MyFirstCrew():
     def researcher(self) -> Agent:
         return Agent(
             config=self.agents_config['researcher'], # type: ignore[index]
-            tools=[get_weather_tool, get_history_tool, clean_data_tool, detect_issues_tool, fix_issues_tool, generate_report_tool],
+            tools=[
+                get_weather_tool, 
+                get_history_tool, 
+                clean_data_tool, 
+                detect_issues_tool, 
+                fix_issues_tool, 
+                generate_report_tool,
+                analyze_data_type_tool,
+                smart_impute_tool,
+                generate_smart_report_tool,
+                detect_outliers_tool,
+                handle_outliers_tool,
+                generate_outlier_report_tool
+            ],
             verbose=True
         )
 

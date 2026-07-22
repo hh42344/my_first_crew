@@ -25,7 +25,7 @@ def run():
     Run the crew.
     """
     inputs = {
-        'file_path': 'dirty_data.csv'
+        'file_path': 'dirty_cafe_sales.csv'
     }
 
     try:

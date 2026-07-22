@@ -6,8 +6,21 @@ from typing import Type
 from pydantic import BaseModel, Field
 from crewai.tools import BaseTool
 import pandas as pd
+import numpy as np
 import re
 from datetime import datetime
+
+# 导入新的智能工具（兼容两种导入方式）
+try:
+    # 方式1：作为 CrewAI 包的一部分被导入时用
+    from .type_infer import print_analysis, analyze_dataframe
+    from .missing_imputation import impute_dataframe
+    from .outlier_detection import detect_outliers_dataframe, generate_outlier_report, handle_outliers
+except ImportError:
+    # 方式2：直接运行文件时用
+    from type_infer import print_analysis, analyze_dataframe
+    from missing_imputation import impute_dataframe
+    from outlier_detection import detect_outliers_dataframe, generate_outlier_report, handle_outliers
 
 # 1. 示例工具（保留供参考）
 class MyCustomToolInput(BaseModel):
@@ -644,3 +657,259 @@ def benchmark_performance(file_path: str = "dirty_data.csv") -> str:
 def benchmark_performance_tool(file_path: str = "dirty_data.csv") -> str:
     """性能测试工具：测试数据清洗各阶段的执行时间（detect/fix/report）。"""
     return benchmark_performance(file_path)
+
+
+# ============================================================
+# 5. 新增：智能数据清洗工具（基于 type_infer + missing_imputation）
+# ============================================================
+
+def _clean_dirty_values(df: pd.DataFrame) -> pd.DataFrame:
+    """
+    清理数据中的异常字符串值（如 "ERROR"），将它们替换为 NaN。
+    注意：保留 "UNKNOWN" 作为有效的分类值。
+    """
+    df = df.copy()
+    
+    # 只清理真正的异常值（ERROR），保留 UNKNOWN
+    dirty_values = {"ERROR", "error", "N/A", "n/a", "NULL", "null", ""}
+    
+    for col in df.columns:
+        # 对每一列，将异常值替换为 NaN
+        df[col] = df[col].apply(lambda x: np.nan if str(x).strip() in dirty_values else x)
+    
+    return df
+
+
+def generate_smart_report(file_path: str) -> str:
+    """
+    用新的智能工具生成数据质量报告。
+    对比原始数据和智能填充后的数据，生成 Markdown 格式报告。
+    """
+    try:
+        # 1. 读取原始数据
+        df_orig = pd.read_csv(file_path)
+        
+        # 1.5 清理异常值（ERROR、UNKNOWN 等）
+        df_orig = _clean_dirty_values(df_orig)
+        
+        # 2. 智能填充缺失值
+        df_filled = impute_dataframe(df_orig.copy())
+        
+        # 3. 分析数据类型
+        analysis_orig = analyze_dataframe(df_orig)
+        
+        # 4. 生成报告
+        lines = []
+        lines.append("# 📊 智能数据清洗报告")
+        lines.append("")
+        lines.append(f"**文件**：{file_path}")
+        lines.append("")
+        
+        # 4.1 数据概览
+        lines.append("## 一、数据概览")
+        lines.append("")
+        lines.append(f"- **总行数**：{len(df_orig)}")
+        lines.append(f"- **总列数**：{len(df_orig.columns)}")
+        lines.append(f"- **列名**：{', '.join(df_orig.columns.tolist())}")
+        lines.append("")
+        
+        # 4.2 缺失值统计
+        lines.append("## 二、缺失值统计")
+        lines.append("")
+        missing_total = df_orig.isnull().sum().sum()
+        lines.append(f"- **缺失值总数**：{missing_total}")
+        lines.append("")
+        
+        missing_cols = df_orig.columns[df_orig.isnull().any()].tolist()
+        if missing_cols:
+            lines.append("### 各列缺失情况：")
+            lines.append("")
+            lines.append("| 列名 | 类型 | 缺失数 | 缺失比例 | 填充策略 |")
+            lines.append("|------|------|--------|----------|----------|")
+            for col in missing_cols:
+                col_type = analysis_orig[col]["type"]
+                missing_count = analysis_orig[col]["missing_count"]
+                missing_pct = analysis_orig[col]["missing_pct"]
+                
+                # 判断填充策略
+                if col_type == "datetime":
+                    strategy = "前向填充"
+                elif col_type in ("continuous", "discrete"):
+                    if missing_pct < 30:
+                        strategy = "KNN/线性插值"
+                    else:
+                        strategy = "中位数填充"
+                elif col_type == "categorical":
+                    strategy = "众数填充"
+                else:
+                    strategy = "标记为缺失"
+                
+                lines.append(f"| {col} | {col_type} | {missing_count} | {missing_pct}% | {strategy} |")
+            lines.append("")
+        
+        # 4.3 数据类型分析
+        lines.append("## 三、数据类型分析")
+        lines.append("")
+        lines.append("| 列名 | 推断类型 | 唯一值比例 | 说明 |")
+        lines.append("|------|----------|------------|------|")
+        for col_name, info in analysis_orig.items():
+            col_type = info["type"]
+            unique_ratio = info["unique_ratio"]
+            
+            # 根据类型给出说明
+            if col_type == "id":
+                desc = "标识符"
+            elif col_type == "email":
+                desc = "邮箱地址"
+            elif col_type == "datetime":
+                desc = "日期时间"
+            elif col_type == "boolean":
+                desc = "布尔值"
+            elif col_type == "continuous":
+                desc = "连续数值"
+            elif col_type == "discrete":
+                desc = "离散数值"
+            elif col_type == "categorical":
+                desc = "分类"
+            elif col_type == "text":
+                desc = "自由文本"
+            else:
+                desc = "未知"
+            
+            lines.append(f"| {col_name} | {col_type} | {unique_ratio} | {desc} |")
+        lines.append("")
+        
+        # 4.4 数据质量改进
+        lines.append("## 四、数据质量改进")
+        lines.append("")
+        lines.append(f"- **填充前缺失值**：{missing_total} 个")
+        lines.append(f"- **填充后缺失值**：{df_filled.isnull().sum().sum()} 个")
+        lines.append(f"- **已填充**：{missing_total - df_filled.isnull().sum().sum()} 个")
+        lines.append("")
+        
+        # 4.5 保存结果
+        output_path = file_path.replace(".csv", "_smart_filled.csv")
+        df_filled.to_csv(output_path, index=False, encoding="utf-8")
+        lines.append(f"💾 **填充后数据已保存至**：`{output_path}`")
+        lines.append("")
+        
+        lines.append("=" * 50)
+        lines.append("✅ 报告生成完成！")
+        
+        return "\n".join(lines)
+    
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 生成报告失败：{str(e)}"
+
+
+# 原始函数（供直接调用）
+def analyze_data_type_func(file_path: str) -> str:
+    """分析CSV文件每列的数据类型，返回详细的类型分析报告。"""
+    try:
+        df = pd.read_csv(file_path)
+        return print_analysis(df)
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 分析失败：{str(e)}"
+
+
+def smart_impute_func(file_path: str) -> str:
+    """智能填充CSV文件的缺失值，自动选择最佳填充方法（KNN、线性插值、中位数、众数等）。"""
+    try:
+        df = pd.read_csv(file_path)
+        
+        # 清理异常值（ERROR、UNKNOWN 等）
+        df = _clean_dirty_values(df)
+        
+        original_missing = df.isnull().sum().sum()
+        
+        df_filled = impute_dataframe(df)
+        
+        filled_count = original_missing - df_filled.isnull().sum().sum()
+        output_path = file_path.replace(".csv", "_smart_filled.csv")
+        df_filled.to_csv(output_path, index=False, encoding="utf-8")
+        
+        return f"✅ 智能填充完成！\n📊 已填充 {filled_count} 个缺失值\n💾 保存至：{output_path}"
+    
+    except FileNotFoundError:
+        return f"❌ 文件未找到：{file_path}"
+    except Exception as e:
+        return f"❌ 填充失败：{str(e)}"
+
+
+# ============================================================
+# 6. 新增：异常值检测工具包装
+# ============================================================
+
+def detect_outliers_func(file_path: str, columns: str = "") -> str:
+    """检测CSV文件中的异常值，自动选择IQR或Z-score方法。"""
+    try:
+        df = pd.read_csv(file_path)
+        
+        # 如果指定了列，用逗号分隔
+        col_list = [c.strip() for c in columns.split(",") if c.strip()] if columns else None
+        
+        results = detect_outliers_dataframe(df, columns=col_list)
+        
+        if not results:
+            return "✅ 未发现异常值"
+        
+        # 生成简要报告
+        lines = []
+        lines.append("📊 异常值检测结果：")
+        lines.append("")
+        for col, info in results.items():
+            lines.append(f"  {col}: {info['outlier_count']} 个异常值 ({info['stats'].get('outlier_pct', 0)}%)")
+        
+        return "\n".join(lines)
+    
+    except Exception as e:
+        return f"❌ 检测失败：{str(e)}"
+
+
+def handle_outliers_func(file_path: str, strategy: str = "clip") -> str:
+    """处理CSV文件中的异常值，保存为 _outlier_handled.csv。"""
+    try:
+        df = pd.read_csv(file_path)
+        
+        # 检测所有数值列的异常值
+        numeric_cols = df.select_dtypes(include=[np.number]).columns.tolist()
+        results = detect_outliers_dataframe(df, columns=numeric_cols)
+        
+        handled_count = 0
+        for col, info in results.items():
+            if info["outlier_count"] > 0:
+                outliers_mask = df[col].isin(df.loc[info["outliers"], col])
+                df[col] = handle_outliers(df[col], outliers_mask, strategy=strategy)
+                handled_count += info["outlier_count"]
+        
+        output_path = file_path.replace(".csv", "_outlier_handled.csv")
+        df.to_csv(output_path, index=False, encoding="utf-8")
+        
+        return f"✅ 异常值处理完成！\n📊 已处理 {handled_count} 个异常值\n💾 保存至：{output_path}"
+    
+    except Exception as e:
+        return f"❌ 处理失败：{str(e)}"
+
+
+def generate_outlier_report_func(file_path: str) -> str:
+    """生成CSV文件的异常值检测报告。"""
+    try:
+        df = pd.read_csv(file_path)
+        return generate_outlier_report(df)
+    except Exception as e:
+        return f"❌ 生成报告失败：{str(e)}"
+
+
+# CrewAI 工具包装
+detect_outliers_tool = tool("DetectOutliers")(detect_outliers_func)
+handle_outliers_tool = tool("HandleOutliers")(handle_outliers_func)
+generate_outlier_report_tool = tool("GenerateOutlierReport")(generate_outlier_report_func)
+
+# 智能数据清洗工具包装
+analyze_data_type_tool = tool("AnalyzeDataType")(analyze_data_type_func)
+smart_impute_tool = tool("SmartImpute")(smart_impute_func)
+generate_smart_report_tool = tool("GenerateSmartReport")(generate_smart_report)
